@@ -10,7 +10,8 @@ from cereal import log, custom
 from opendbc.car import structs
 from opendbc.car.hyundai.values import HyundaiFlags
 from openpilot.common.params import Params
-from openpilot.sunnypilot.mads.helpers import MadsSteeringModeOnBrake, read_steering_mode_param, MADS_NO_ACC_MAIN_BUTTON
+from openpilot.sunnypilot.mads.helpers import MadsSteeringModeOnBrake, read_steering_mode_param, MADS_NO_ACC_MAIN_BUTTON, \
+                                              MADS_RESTORE_WRONG_CRUISE_MODE_PLATFORMS
 from openpilot.sunnypilot.mads.state import StateMachine, GEARS_ALLOW_PAUSED_SILENT
 
 State = custom.ModularAssistiveDrivingSystem.ModularAssistiveDrivingSystemState
@@ -50,6 +51,10 @@ class ModularAssistiveDrivingSystem:
 
     if self.CP.brand in MADS_NO_ACC_MAIN_BUTTON:
       self.no_main_cruise = True
+
+    # see restore_wrong_cruise_mode()
+    self.restore_wrong_cruise_mode_platform = self.CP.carFingerprint in MADS_RESTORE_WRONG_CRUISE_MODE_PLATFORMS
+    self.wrong_cruise_mode_removed = False
 
     # read params on init
     self.enabled_toggle = self.params.get_bool("Mads")
@@ -104,6 +109,31 @@ class ModularAssistiveDrivingSystem:
   def replace_event(self, old_event: int, new_event: int):
     self.events.remove(old_event)
     self.events_sp.add(new_event)
+
+  def restore_wrong_cruise_mode(self) -> None:
+    """Put EventName.wrongCruiseMode back after BOTH state machines have run.
+
+    wrongCruiseMode is registered with ET.NO_ENTRY *and* ET.USER_DISABLE (events.py). MADS must
+    keep it away from its own state machine, which treats any ET.USER_DISABLE as a disengage
+    (mads/state.py), or lateral control would drop every time the driver used conventional cruise.
+    Removing it outright is what MADS does today - but that also deletes the "Adaptive Cruise
+    Disabled" no-entry alert and hides the event from onroadEvents, so on cars with a conventional
+    cruise mode (see MADS_RESTORE_WRONG_CRUISE_MODE_PLATFORMS) the driver is refused engagement
+    with no explanation and nothing is logged to diagnose it with.
+
+    Restoring it here is safe because both engagement decisions are already made by this point:
+      * SelfdriveD.state_machine.update() runs in SelfdriveD.step() *before* mads.update(),
+        so self.selfdrive.enabled cannot change (it still, correctly, refuses to engage);
+      * the MADS state machine runs in update() immediately above this call, so MADS
+        enabled/active cannot change either.
+    SelfdriveD.update_alerts() and publish_selfdriveState() run *after* mads.update(), so the
+    alert renders and the event reaches onroadEvents. The alert itself only fires on frames where
+    SelfdriveD put ET.NO_ENTRY / ET.USER_DISABLE into current_alert_types, i.e. only when the
+    driver actually tried to engage - it does not spam.
+    """
+    if self.wrong_cruise_mode_removed:
+      self.wrong_cruise_mode_removed = False
+      self.events.add(EventName.wrongCruiseMode)
 
   def data_sample(self):
     # When the safety and selfdrived do not agree on controls_allowed_lateral
@@ -205,6 +235,7 @@ class ModularAssistiveDrivingSystem:
     self.events.remove(EventName.pcmDisable)
     self.events.remove(EventName.buttonCancel)
     self.events.remove(EventName.pedalPressed)
+    self.wrong_cruise_mode_removed = self.restore_wrong_cruise_mode_platform and self.events.has(EventName.wrongCruiseMode)
     self.events.remove(EventName.wrongCruiseMode)
 
   def update(self, CS: structs.CarState):
@@ -217,6 +248,9 @@ class ModularAssistiveDrivingSystem:
 
     if not self.CP.passive and self.selfdrive.initialized:
       self.enabled, self.active = self.state_machine.update()
+
+    # must come after BOTH state machines have run - see the docstring
+    self.restore_wrong_cruise_mode()
 
     # Copy of previous SelfdriveD states for MADS events handling
     self.selfdrive.enabled_prev = self.selfdrive.enabled

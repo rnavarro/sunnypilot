@@ -7,12 +7,27 @@ See the LICENSE.md file in the root directory for more details.
 
 from openpilot.common.params import Params
 from opendbc.car import structs
+from opendbc.car.chrysler.values import CAR as ChryslerCAR
 from opendbc.safety import ALTERNATIVE_EXPERIENCE
 from opendbc.sunnypilot.car.hyundai.values import HyundaiFlagsSP, HyundaiSafetyFlagsSP
 from opendbc.sunnypilot.car.tesla.values import TeslaFlagsSP
 
 
 MADS_NO_ACC_MAIN_BUTTON = ("rivian", "tesla")
+
+# Platforms whose stock cruise control has a *conventional* (non-adaptive) mode the driver can
+# select from the steering wheel. On the Pacifica, DAS_4.ACC_STATE reports 1/2 in that mode,
+# carState.cruiseState.nonAdaptive goes True, and car_specific.py raises EventName.wrongCruiseMode.
+# These cars are pcmCruise=True / openpilotLongitudinalControl=False, so openpilot is right to
+# refuse to engage - but MADS strips wrongCruiseMode before the alert is rendered, leaving the
+# driver with no explanation at all. See ModularAssistiveDrivingSystem.restore_wrong_cruise_mode.
+# Deliberately scoped to the one platform family this was reproduced and verified on.
+MADS_RESTORE_WRONG_CRUISE_MODE_PLATFORMS = frozenset({
+  ChryslerCAR.CHRYSLER_PACIFICA_2018_HYBRID,
+  ChryslerCAR.CHRYSLER_PACIFICA_2019_HYBRID,
+  ChryslerCAR.CHRYSLER_PACIFICA_2018,
+  ChryslerCAR.CHRYSLER_PACIFICA_2020,
+})
 
 
 class MadsSteeringModeOnBrake:
