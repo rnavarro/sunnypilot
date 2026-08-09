@@ -24,6 +24,7 @@ from openpilot.selfdrive.selfdrived.alertmanager import AlertManager, set_offroa
 from openpilot.system.version import get_build_metadata
 from openpilot.system.hardware import HARDWARE
 
+from openpilot.sunnypilot.debug import cruise_trace
 from openpilot.sunnypilot.mads.mads import ModularAssistiveDrivingSystem
 from openpilot.sunnypilot import get_sanitize_int_param
 from openpilot.sunnypilot.selfdrive.car.car_specific import CarSpecificEventsSP
@@ -611,12 +612,20 @@ class SelfdriveD(CruiseHelper):
     self.update_events(CS)
     if not self.CP.passive and self.initialized:
       self.enabled, self.active = self.state_machine.update(self.events)
+    # DEBUG INSTRUMENTATION - not for upstream. Always on: this is a debug branch, and a
+    # flag left off would waste a drive. Read-only, and every call below swallows all
+    # exceptions internally, so it can neither alter nor crash this loop.
+    # See sunnypilot/debug/cruise_trace.py.
+    _snap = cruise_trace.pre_mads(self, CS)
     if not self.CP.notCar:
       self.mads.update(CS)
+    cruise_trace.post_mads(self, CS, _snap)
     self.update_alerts(CS)
+    cruise_trace.post_alerts(self, CS, _snap)
 
     self.button_state_tracker.update(CS)
     self.publish_selfdriveState(CS)
+    cruise_trace.post_publish(self, CS, _snap)
 
     self.CS_prev = CS
 
